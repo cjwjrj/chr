@@ -26,7 +26,8 @@ SEARCH_PATH = os.getenv("SEARCH_PATH", "/?k={query}").strip()
 CARD_SELECTOR = os.getenv("CARD_SELECTOR", "div.thumb-block").strip()
 TITLE_SELECTOR = os.getenv("TITLE_SELECTOR", "p.title a, .title a, a[title]").strip()
 RESULTS_PER_PAGE = int(os.getenv("RESULTS_PER_PAGE", "5"))
-MAX_FILE_MB = float(os.getenv("MAX_FILE_MB", "50"))
+MAX_FILE_MB = float(os.getenv("MAX_FILE_MB", "2000"))
+LOCAL_API_URL = os.getenv("LOCAL_API_URL", "").strip().rstrip("/")
 
 HEADERS = {
     "User-Agent": (
@@ -34,7 +35,7 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/124.0.0.0 Safari/537.36"
     ),
-    "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9,ar;q=0.8",
 }
 
 logging.basicConfig(
@@ -56,10 +57,6 @@ def build_search_url(query: str) -> str:
 
 
 def search_videos(query: str) -> list[dict]:
-  """
-    تبحث في الموقع وترجع قائمة من الفيديوهات:
-    [{"title": "...", "full_title": "...", "url": "..."}]
-    """
   if not BASE_URL:
     raise ValueError("متغير BASE_URL غير مضبوط في إعدادات Railway.")
 
@@ -334,6 +331,45 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         with open(video_path, "rb") as f:
           await query_cb.message.reply_video(
+              video=f,
+              caption=selected["full_title"][:1000],
+              supports_streaming=True,
+              read_timeout=600,
+              write_timeout=600,
+          )
+
+        await progress_msg.delete()
+
+    except Exception as e:
+      logger.exception("خطأ أثناء تحميل أو إرسال الفيديو")
+      await progress_msg.edit_text(
+          f"❌ تعذر إرسال الفيديو:\n`{e}`",
+          parse_mode="Markdown",
+      )
+
+
+def main():
+  if not BOT_TOKEN:
+    raise ValueError("يرجى ضبط متغير البيئة BOT_TOKEN في Railway.")
+
+  builder = ApplicationBuilder().token(BOT_TOKEN)
+  if LOCAL_API_URL:
+    builder = builder.base_url(f"{LOCAL_API_URL}/bot").base_file_url(
+        f"{LOCAL_API_URL}/file/bot"
+    )
+
+  app = builder.build()
+  app.add_handler(CommandHandler("start", start_cmd))
+  app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, search_message))
+  app.add_handler(CallbackQueryHandler(callback_handler))
+
+  logger.info("البوت قيد التشغيل على Railway...")
+  app.run_polling(drop_pending_updates=True)
+
+
+if __name__ == "__main__":
+  main()
+video(
               video=f,
               caption=selected["full_title"][:1000],
               supports_streaming=True,
