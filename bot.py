@@ -24,7 +24,9 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 BASE_URL = os.getenv("BASE_URL", "").strip().rstrip("/")
 SEARCH_PATH = os.getenv("SEARCH_PATH", "/?k={query}").strip()
 CARD_SELECTOR = os.getenv("CARD_SELECTOR", "div.thumb-block").strip()
-TITLE_SELECTOR = os.getenv("TITLE_SELECTOR", "p.title a, .title a, a[title]").strip()
+TITLE_SELECTOR = (
+    os.getenv("TITLE_SELECTOR", "p.title a, .title a, a[title]").strip()
+)
 RESULTS_PER_PAGE = int(os.getenv("RESULTS_PER_PAGE", "5"))
 MAX_FILE_MB = float(os.getenv("MAX_FILE_MB", "2000"))
 LOCAL_API_URL = os.getenv("LOCAL_API_URL", "").strip().rstrip("/")
@@ -84,7 +86,9 @@ def search_videos(query: str) -> list[dict]:
       ).strip()
     else:
       href = (el.get("href") or "").strip()
-      if not any(token in href.lower() for token in ("/video", "video", "/watch")):
+      if not any(
+          token in href.lower() for token in ("/video", "video", "/watch")
+      ):
         continue
       title = (el.get("title") or el.get_text(" ", strip=True) or "").strip()
 
@@ -175,7 +179,9 @@ def download_video_to_temp(page_url: str, temp_dir: str) -> str:
   stream_headers = dict(HEADERS)
   stream_headers["Referer"] = page_url
 
-  with requests.get(direct_url, headers=stream_headers, stream=True, timeout=60) as r:
+  with requests.get(
+      direct_url, headers=stream_headers, stream=True, timeout=60
+  ) as r:
     r.raise_for_status()
     with open(local_path, "wb") as f:
       for chunk in r.iter_content(chunk_size=1024 * 256):
@@ -188,7 +194,9 @@ def download_video_to_temp(page_url: str, temp_dir: str) -> str:
 # ==========================================
 # واجهة الأزرار ومعالجات تليكرام
 # ==========================================
-def build_results_keyboard(videos: list[dict], page: int) -> InlineKeyboardMarkup:
+def build_results_keyboard(
+    videos: list[dict], page: int
+) -> InlineKeyboardMarkup:
   total_pages = max(1, (len(videos) + RESULTS_PER_PAGE - 1) // RESULTS_PER_PAGE)
   page = max(0, min(page, total_pages - 1))
 
@@ -229,7 +237,8 @@ def build_results_keyboard(videos: list[dict], page: int) -> InlineKeyboardMarku
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
   await update.message.reply_text(
       "أهلاً بك 👋\n"
-      "أرسل كلمة البحث الآن لعرض الفيديوهات، ثم اضغط على اسم الفيديو لإرساله داخل البوت."
+      "أرسل كلمة البحث الآن لعرض الفيديوهات، ثم اضغط على اسم الفيديو لإرساله"
+      " داخل البوت."
   )
 
 
@@ -292,7 +301,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
       return
 
     await query_cb.edit_message_text(
-        f"✅ نتائج البحث عن (*{last_query}*) — العدد: {len(videos)}\nاختر الفيديو:",
+        f"✅ نتائج البحث عن (*{last_query}*) — العدد: {len(videos)}\nاختر"
+        " الفيديو:",
         reply_markup=build_results_keyboard(videos, page=page),
         parse_mode="Markdown",
     )
@@ -304,7 +314,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     videos = context.user_data.get("videos", [])
 
     if idx < 0 or idx >= len(videos):
-      await query_cb.message.reply_text("⚠️ هذه النتيجة لم تعد متاحة، أعد البحث.")
+      await query_cb.message.reply_text(
+          "⚠️ هذه النتيجة لم تعد متاحة، أعد البحث."
+      )
       return
 
     selected = videos[idx]
@@ -323,7 +335,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         size_mb = os.path.getsize(video_path) / (1024 * 1024)
         if size_mb > MAX_FILE_MB:
           await progress_msg.edit_text(
-              f"⚠️ حجم الفيديو ({size_mb:.1f} MB) يتجاوز الحد المسموح ({MAX_FILE_MB:.0f} MB)."
+              f"⚠️ حجم الفيديو ({size_mb:.1f} MB) يتجاوز الحد المسموح"
+              f" ({MAX_FILE_MB:.0f} MB)."
           )
           return
 
@@ -359,39 +372,6 @@ def main():
     )
 
   app = builder.build()
-  app.add_handler(CommandHandler("start", start_cmd))
-  app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, search_message))
-  app.add_handler(CallbackQueryHandler(callback_handler))
-
-  logger.info("البوت قيد التشغيل على Railway...")
-  app.run_polling(drop_pending_updates=True)
-
-
-if __name__ == "__main__":
-  main()
-video(
-              video=f,
-              caption=selected["full_title"][:1000],
-              supports_streaming=True,
-              read_timeout=120,
-              write_timeout=120,
-          )
-
-        await progress_msg.delete()
-
-    except Exception as e:
-      logger.exception("خطأ أثناء تحميل أو إرسال الفيديو")
-      await progress_msg.edit_text(
-          f"❌ تعذر إرسال الفيديو:\n`{e}`",
-          parse_mode="Markdown",
-      )
-
-
-def main():
-  if not BOT_TOKEN:
-    raise ValueError("يرجى ضبط متغير البيئة BOT_TOKEN في Railway.")
-
-  app = ApplicationBuilder().token(BOT_TOKEN).build()
   app.add_handler(CommandHandler("start", start_cmd))
   app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, search_message))
   app.add_handler(CallbackQueryHandler(callback_handler))
