@@ -70,20 +70,67 @@ async def choose(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text("أرسل رابط ملف فيديو مباشر بصيغة MP4 أو WEBM تملك حق تنزيله ومشاركته.")
 
 def search_links(term, site_key):
+    """Parse Google's RSS response tolerantly; malformed XML won't crash the bot."""
+    from html.parser import HTMLParser
+    from html import unescape
+
     domain = SITES.get(site_key, ("", ""))[1]
     query = term if not domain else f"site:{domain} {term}"
     url = "https://www.google.com/search?output=rss&q=" + quote_plus(query)
-    headers = {"User-Agent": "Mozilla/5.0"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                      "AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+        "Accept": "application/rss+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8",
+    }
     resp = requests.get(url, headers=headers, timeout=20)
     resp.raise_for_status()
-    import xml.etree.ElementTree as ET
-    root = ET.fromstring(resp.text)
-    found = []
-    for item in root.findall(".//item")[:8]:
-        title = (item.findtext("title") or "نتيجة").strip()
-        link = (item.findtext("link") or "").strip()
-        if link.startswith("http"):
-            found.append((title[:180], link))
+
+    class RSSParser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.items = []
+            self.current = None
+            self.field = None
+            self.parts = []
+
+        def handle_starttag(self, tag, attrs):
+            tag = tag.lower()
+            if tag == "item":
+                self.current = {"title": "", "link": ""}
+            elif self.current is not None and tag in ("title", "link"):
+                self.field = tag
+                self.parts = []
+
+        def handle_data(self, data):
+            if self.current is not None and self.field:
+                self.parts.append(data)
+
+        def handle_endtag(self, tag):
+            tag = tag.lower()
+            if self.current is not None and self.field == tag:
+                self.current[self.field] = "".join(self.parts).strip()
+                self.field = None
+                self.parts = []
+            elif tag == "item" and self.current is not None:
+                title = unescape(self.current.get("title", "")).strip() or "نتيجة"
+                link = unescape(self.current.get("link", "")).strip()
+                if link.startswith(("http://", "https://")):
+                    self.items.append((title[:180], link))
+                self.current = None
+                self.field = None
+                self.parts = []
+
+    parser = RSSParser()
+    parser.feed(resp.text)
+    parser.close()
+
+    found, seen = [], set()
+    for title, link in parser.items:
+        if link not in seen:
+            seen.add(link)
+            found.append((title, link))
+        if len(found) >= 8:
+            break
     return found
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
