@@ -3,6 +3,7 @@ from functools import partial
 import logging
 import os
 import tempfile
+import time
 from urllib.parse import quote_plus, urljoin
 import requests
 from bs4 import BeautifulSoup
@@ -17,6 +18,11 @@ from telegram.ext import (
 )
 import yt_dlp
 
+try:
+  from telethon import TelegramClient
+except ImportError:
+  TelegramClient = None
+
 # ==========================================
 # إعدادات البيئة (تُضبط في Railway Variables)
 # ==========================================
@@ -30,6 +36,12 @@ TITLE_SELECTOR = (
 RESULTS_PER_PAGE = int(os.getenv("RESULTS_PER_PAGE", "5"))
 MAX_FILE_MB = float(os.getenv("MAX_FILE_MB", "2000"))
 LOCAL_API_URL = os.getenv("LOCAL_API_URL", "").strip().rstrip("/")
+MAX_HEIGHT = int(os.getenv("MAX_HEIGHT", "720"))
+API_ID = int(os.getenv("API_ID", "0") or 0)
+API_HASH = os.getenv("API_HASH", "").strip()
+
+# عميل Telethon للرفع السريع (يُشغَّل في post_init)
+tg_client = None
 
 HEADERS = {
     "User-Agent": (
@@ -122,7 +134,12 @@ def _download_with_ytdlp(target_url: str, temp_dir: str) -> str:
 
   ydl_opts = {
       "outtmpl": out_template,
-      "format": "best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best",
+      "format": (
+          f"best[height<={MAX_HEIGHT}][ext=mp4]/"
+          f"bestvideo[height<={MAX_HEIGHT}][ext=mp4]+bestaudio[ext=m4a]/"
+          f"best[height<={MAX_HEIGHT}]/best"
+      ),
+      "concurrent_fragment_downloads": 8,
       "merge_output_format": "mp4",
       "noplaylist": True,
       "quiet": True,
@@ -234,6 +251,29 @@ def build_results_keyboard(
   return InlineKeyboardMarkup(rows)
 
 
+async def send_video_fast(chat_id, path, caption, progress_msg):
+  """رفع مباشر عبر MTProto (Telethon) مع نسبة تقدم."""
+  last = {"t": 0.0}
+
+  async def on_progress(sent, total):
+    now = time.monotonic()
+    if now - last["t"] < 4:
+      return
+    last["t"] = now
+    try:
+      await progress_msg.edit_text(f"📤 جاري الرفع... {sent * 100 // total}%")
+    except Exception:
+      pass
+
+  await tg_client.send_file(
+      chat_id,
+      path,
+      caption=caption,
+      supports_streaming=True,
+      progress_callback=on_progress,
+  )
+
+
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
   await update.message.reply_text(
       "أهلاً بك 👋\n"
@@ -341,15 +381,26 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
           return
 
         await progress_msg.edit_text("📤 جاري إرسال الفيديو...")
+        chat_id = query_cb.message.chat_id
+        caption = selected["full_title"][:1000]
 
-        with open(video_path, "rb") as f:
-          await query_cb.message.reply_video(
-              video=f,
-              caption=selected["full_title"][:1000],
-              supports_streaming=True,
-              read_timeout=600,
-              write_timeout=600,
-          )
+        sent = False
+        if tg_client:
+          try:
+            await send_video_fast(chat_id, video_path, caption, progress_msg)
+            sent = True
+          except Exception:
+            logger.exception("فشل الرفع عبر Telethon، تجربة الطريقة العادية")
+
+        if not sent:
+          with open(video_path, "rb") as f:
+            await query_cb.message.reply_video(
+                video=f,
+                caption=caption,
+                supports_streaming=True,
+                read_timeout=600,
+                write_timeout=600,
+            )
 
         await progress_msg.delete()
 
@@ -361,11 +412,36 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
       )
 
 
+async def post_init(app):
+  global tg_client
+  if TelegramClient and API_ID and API_HASH:
+    try:
+      client = TelegramClient("fast_upload", API_ID, API_HASH)
+      await client.start(bot_token=BOT_TOKEN)
+      tg_client = client
+      logger.info("Telethon جاهز للرفع السريع")
+    except Exception:
+      logger.exception("تعذر تشغيل Telethon، سيتم استخدام الرفع العادي")
+  else:
+    logger.warning("API_ID/API_HASH أو telethon غير متوفرين، الرفع عادي وبطيء")
+
+
+async def post_shutdown(app):
+  if tg_client:
+    await tg_client.disconnect()
+
+
 def main():
   if not BOT_TOKEN:
     raise ValueError("يرجى ضبط متغير البيئة BOT_TOKEN في Railway.")
 
-  builder = ApplicationBuilder().token(BOT_TOKEN)
+  builder = (
+      ApplicationBuilder()
+      .token(BOT_TOKEN)
+      .concurrent_updates(True)
+      .post_init(post_init)
+      .post_shutdown(post_shutdown)
+  )
   if LOCAL_API_URL:
     builder = builder.base_url(f"{LOCAL_API_URL}/bot").base_file_url(
         f"{LOCAL_API_URL}/file/bot"

@@ -1,4 +1,7 @@
-python-telegram-bot==21.6
-requests==2.32.3
-beautifulsoup4==4.12.3
-yt-dlp>=2024.10.07
+python-telegram-bot
+yt-dlp
+requests
+beautifulsoup4
+telethon
+cryptg
+hachoir
